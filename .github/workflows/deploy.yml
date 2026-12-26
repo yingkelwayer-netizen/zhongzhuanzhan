@@ -72,4 +72,5 @@ jobs:
           MODE: ${{ inputs.mode }}
           DEPLOY_KEY: ${{ secrets.ZONGHUIN_DEPLOY_KEY }}
           HOST_KEY: ${{ secrets.ZONGHUIN_HOST_KEY }}
+          SSH_PORT: ${{ secrets.ZONGHUIN_SSH_PORT }}
         run: python3 -I -B ops/publish.py

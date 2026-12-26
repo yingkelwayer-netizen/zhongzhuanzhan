@@ -48,6 +48,8 @@ def main():
     check(mode in ('preflight', 'publish'), 'Invalid operation')
     key = os.environ.pop('DEPLOY_KEY').strip()
     host = os.environ.pop('HOST_KEY').strip()
+    port = os.environ.pop('SSH_PORT').strip()
+    check(re.fullmatch(r'[1-9][0-9]{0,4}', port) and int(port) <= 65535, 'Invalid SSH port')
     check(key.startswith('-----BEGIN OPENSSH PRIVATE KEY-----') and
           re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]+=*', host), 'Missing or invalid credentials')
     data = Path(PAGE).read_bytes()
@@ -59,8 +61,9 @@ def main():
         identity = Path(folder) / 'key'
         hosts = Path(folder) / 'known_hosts'
         identity.write_text(key + '\n')
-        hosts.write_text('zonghuin.com ' + host + '\n')
-        ssh = ['ssh', '-F', '/dev/null', '-T', '-i', str(identity),
+        hostname = 'zonghuin.com' if port == '22' else '[zonghuin.com]:' + port
+        hosts.write_text(hostname + ' ' + host + '\n')
+        ssh = ['ssh', '-F', '/dev/null', '-T', '-p', port, '-i', str(identity),
                '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
                '-o', 'StrictHostKeyChecking=yes', '-o', 'HostKeyAlgorithms=ssh-ed25519',
                '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'UserKnownHostsFile=' + str(hosts),

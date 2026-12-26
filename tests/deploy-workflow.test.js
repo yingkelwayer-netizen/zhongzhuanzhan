@@ -18,8 +18,9 @@ for (const line of workflow.split('\n').filter(line => line.includes('uses:'))) 
   assert.match(line, /^ +\- uses: actions\/(checkout|setup-node)@[0-9a-f]{40} /);
 }
 assert.deepEqual([...workflow.matchAll(/secrets\.(\w+)/g)].map(x => x[1]),
-  ['ZONGHUIN_DEPLOY_KEY', 'ZONGHUIN_HOST_KEY']);
+  ['ZONGHUIN_DEPLOY_KEY', 'ZONGHUIN_HOST_KEY', 'ZONGHUIN_SSH_PORT']);
 const client = read('ops/publish.py');
+assert(client.includes("'-p', port") && client.includes("'[zonghuin.com]:' + port"));
 const receiver = read('ops/receive.py');
 assert.doesNotMatch(workflow + client + receiver, /appleboy|SERVER_PASSWORD|root@|ssh-keyscan|\/www\/server\/panel/);
 assert(client.includes('StrictHostKeyChecking=yes') && client.includes('zhpublish@zonghuin.com'));
