@@ -135,6 +135,28 @@ for (const article of articles) {
   }
 }
 
+const resumeArticle = articles.find((article) => article.id === 'resume-enforcement-after-termination');
+assert(resumeArticle, 'The resume-enforcement article must keep its stable article id');
+const resumeHtml = fs.readFileSync(path.join(root, resumeArticle.file), 'utf8');
+assert.strictEqual(
+  resumeHtml.match(/<title>([^<]+)<\/title>/)[1],
+  resumeArticle.seo_title,
+  'The resume-enforcement browser title must use its single-page search-intent candidate'
+);
+assert.strictEqual(
+  resumeHtml.match(/<meta name="description" content="([^"]+)">/)[1],
+  resumeArticle.seo_description,
+  'The resume-enforcement search summary must use its single-page candidate'
+);
+assert(resumeHtml.includes(`<h1>${resumeArticle.heading}</h1>`), 'The approved visible H1 must remain unchanged');
+assert(insights.includes(`>${resumeArticle.heading}</strong>`), 'The insights-list title must remain unchanged');
+assert(!insights.includes(resumeArticle.seo_title), 'The single-page SEO title must not leak into the insights list');
+for (const article of articles.filter((item) => item.id !== resumeArticle.id)) {
+  const otherHtml = fs.readFileSync(path.join(root, article.file), 'utf8');
+  assert(!otherHtml.includes(resumeArticle.seo_title), `${article.file} must not inherit the test-page title`);
+  assert(!otherHtml.includes(resumeArticle.seo_description), `${article.file} must not inherit the test-page description`);
+}
+
 const services = fs.readFileSync(path.join(root, 'services.html'), 'utf8');
 assert.match(services, /<h2>北京公司纠纷律师与股东争议<\/h2>/, 'Services page must naturally target Beijing company disputes');
 assert.match(services, /<h2>北京强制执行律师与衍生诉讼<\/h2>/, 'Services page must naturally target Beijing enforcement matters');

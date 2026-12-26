@@ -205,8 +205,16 @@ function renderHead({ file, title, description, navName, noindex = false, preloa
     <script type="application/ld+json">${jsonLd(data)}</script>`;
 }
 
+function getArticleSeoMetadata(article) {
+  return {
+    title: article.seo_title || article.title,
+    description: article.seo_description || article.description
+  };
+}
+
 function structuredDataForArticle(article) {
   const url = pageUrl(article.file);
+  const metadata = getArticleSeoMetadata(article);
   return {
     '@context': 'https://schema.org',
     '@graph': [
@@ -218,7 +226,7 @@ function structuredDataForArticle(article) {
         url,
         mainEntityOfPage: { '@id': `${url}#webpage` },
         headline: article.heading,
-        description: article.description,
+        description: metadata.description,
         inLanguage: 'zh-CN',
         datePublished: article.published,
         dateModified: article.modified,
@@ -233,8 +241,8 @@ function structuredDataForArticle(article) {
         '@type': 'WebPage',
         '@id': `${url}#webpage`,
         url,
-        name: article.title,
-        description: article.description,
+        name: metadata.title,
+        description: metadata.description,
         inLanguage: 'zh-CN',
         isPartOf: { '@id': `${config.site.url}/#website` },
         about: { '@id': `${url}#article` },
@@ -256,12 +264,13 @@ function structuredDataForArticle(article) {
 
 function renderArticleHead(article) {
   const canonical = pageUrl(article.file);
+  const metadata = getArticleSeoMetadata(article);
   return `
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="applicable-device" content="pc,mobile">
-    <title>${escapeHtml(article.title)}</title>
-    <meta name="description" content="${escapeHtml(article.description)}">
+    <title>${escapeHtml(metadata.title)}</title>
+    <meta name="description" content="${escapeHtml(metadata.description)}">
     <meta name="author" content="${escapeHtml(config.profile.full_name)}">
     <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
     <meta name="theme-color" content="${escapeHtml(config.site.theme_color)}">
@@ -276,8 +285,8 @@ function renderArticleHead(article) {
     <meta property="og:locale" content="zh_CN">
     <meta property="og:type" content="article">
     <meta property="og:site_name" content="${escapeHtml(config.site.name)}">
-    <meta property="og:title" content="${escapeHtml(article.title)}">
-    <meta property="og:description" content="${escapeHtml(article.description)}">
+    <meta property="og:title" content="${escapeHtml(metadata.title)}">
+    <meta property="og:description" content="${escapeHtml(metadata.description)}">
     <meta property="og:url" content="${canonical}">
     <meta property="og:image" content="${absoluteUrl(config.site.og_image)}">
     <meta property="og:image:width" content="1200">
@@ -287,8 +296,8 @@ function renderArticleHead(article) {
     <meta property="article:published_time" content="${article.published}">
     <meta property="article:modified_time" content="${article.modified}">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="${escapeHtml(article.title)}">
-    <meta name="twitter:description" content="${escapeHtml(article.description)}">
+    <meta name="twitter:title" content="${escapeHtml(metadata.title)}">
+    <meta name="twitter:description" content="${escapeHtml(metadata.description)}">
     <meta name="twitter:image" content="${absoluteUrl(config.site.og_image)}">
     <script type="application/ld+json">${jsonLd(structuredDataForArticle(article))}</script>`;
 }
