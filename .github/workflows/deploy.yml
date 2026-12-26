@@ -1,38 +1,75 @@
-name: Deploy to Aliyun ECS (Baota)
+name: Verify and publish zonghuin.com
 
 on:
   push:
-    branches:
-      - main # 监听 main 分支的推送
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'verify: tests only; preflight: no activation; publish: approved article only'
+        type: choice
+        required: true
+        default: verify
+        options: [verify, preflight, publish]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zonghuin-production
+  cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
-    runs-on: ubuntu-latest
-
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      digest: ${{ steps.output.outputs.digest }}
     steps:
-    - name: 检出代码 (Checkout)
-      uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm test
+      - run: node build.js
+      - run: python3 -B -m unittest discover -s tests -p 'test_release.py'
+      - id: output
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD -- '*.html' robots.txt sitemap.xml style.css assets
+          digest=$(sha256sum insights/resume-enforcement-after-termination.html | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-    - name: 设置 Node.js 环境
-      uses: actions/setup-node@v7.0.0
-      with:
-        node-version: '24'
-
-    - name: 运行发布前测试
-      run: npm test
-
-    - name: 编译生成静态网页
-      run: node build.js
-
-    - name: 部署到阿里云 ECS
-      uses: appleboy/scp-action@v1.0.0
-      with:
-        host: ${{ secrets.SERVER_IP }}
-        username: root
-        password: ${{ secrets.SERVER_PASSWORD }}
-        port: 22
-        source: "index.html,about.html,services.html,insights.html,contact.html,privacy.html,style.css,robots.txt,sitemap.xml,insights/,assets/"
-        target: "/www/wwwroot/zhongzhuanzhan"
-
-    # Nginx、证书与 HTTPS 跳转由宝塔站点配置统一管理。
-    # 部署流程只同步静态文件，避免每次发布覆盖面板保存的 SSL 配置。
+  publish:
+    if: >-
+      github.repository == 'yingkelwayer-netizen/zhongzhuanzhan' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.mode == 'preflight' || inputs.mode == 'publish')
+    needs: build
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reject stale runs or mismatched build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "$DIGEST  insights/resume-enforcement-after-termination.html" | sha256sum -c -
+      - name: Restricted publisher with verified host and rollback
+        env:
+          MODE: ${{ inputs.mode }}
+          DEPLOY_KEY: ${{ secrets.ZONGHUIN_DEPLOY_KEY }}
+          HOST_KEY: ${{ secrets.ZONGHUIN_HOST_KEY }}
+        run: python3 -I -B ops/publish.py

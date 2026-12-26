@@ -3,10 +3,11 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const workflowPath = path.join(root, '.github', 'workflows', 'repair-zonghuin-https.yml');
+const workflowPath = path.join(root, 'ops', 'archive', 'repair-zonghuin-https.sh.txt');
 const workflow = fs.readFileSync(workflowPath, 'utf8');
 
-assert.match(workflow, /workflow_dispatch:/, 'HTTPS repair must require an explicit manual dispatch');
+assert(!fs.existsSync(path.join(root, '.github/workflows/repair-zonghuin-https.yml')));
+assert(!fs.existsSync(path.join(root, '.github/workflows/emergency-restore-zonghuin-nginx.yml')));
 assert.match(workflow, /\/www\/wwwroot\/zhongzhuanzhan/, 'HTTPS repair must target the correct site root');
 assert.match(workflow, /\/www\/server\/panel\/vhost\/cert\/zonghuin\.com\/fullchain\.pem/, 'HTTPS repair must use the validated Baota certificate');
 assert.match(workflow, /\/www\/server\/panel\/vhost\/cert\/zonghuin\.com\/privkey\.pem/, 'HTTPS repair must use the matching private key');
@@ -26,4 +27,4 @@ assert.match(workflow, /--noproxy '\*'/, 'Local runtime checks must bypass proxy
 assert.match(workflow, /for attempt in 1 2 3 4 5 6 7 8 9 10/, 'Runtime verification must tolerate graceful Nginx reload delay');
 assert.doesNotMatch(workflow, /niuzonghui\.com/, 'The repair must not touch the unrelated niuzonghui.com site');
 
-console.log('HTTPS repair workflow verified: scoped certificate, redirect, validation, and rollback are present.');
+console.log('Archived HTTPS reference only (not runnable via Actions): scoped certificate, redirect, validation, and rollback are present.');
