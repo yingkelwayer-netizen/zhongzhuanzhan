@@ -48,11 +48,17 @@ for (const file of indexableFiles) {
 }
 
 const home = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const approvedHomeHash = crypto.createHash('sha256').update(home).digest('hex').toUpperCase();
+// The only permitted homepage HTML difference is the requested browser theme color.
+const whiteThemeTag = '<meta name="theme-color" content="#ffffff">';
+const originalThemeTag = '<meta name="theme-color" content="#121212">';
+assert.strictEqual(matches(home, /<meta name="theme-color"/g).length, 1);
+assert(home.includes(whiteThemeTag), 'Homepage must declare the white browser theme');
+const approvedHomeHash = crypto.createHash('sha256')
+  .update(home.replace(whiteThemeTag, originalThemeTag)).digest('hex').toUpperCase();
 assert.strictEqual(
   approvedHomeHash,
   '43690D1F198A09CB6866951741FCDC218F2FA9D79502828915AF7AA8815A102A',
-  'Homepage file must remain byte-for-byte identical to the owner-approved version'
+  'Aside from the white theme-color, homepage HTML must remain byte-for-byte identical to the owner-approved version'
 );
 assert.match(
   home,
@@ -185,4 +191,4 @@ for (const asset of ['NIUZONGHUI-1920.avif', 'NIUZONGHUI-1920.webp', 'NIUZONGHUI
   assert(size < 150 * 1024, `${asset} should stay below the 150 KB image budget`);
 }
 
-console.log(`SEO output verified: ${indexableFiles.length} indexable pages including ${articles.length} sourced practice articles, with unique metadata, canonical URLs, JSON-LD, sitemap coverage, and an unchanged homepage.`);
+console.log(`SEO output verified: ${indexableFiles.length} indexable pages including ${articles.length} sourced practice articles, with unique metadata, canonical URLs, JSON-LD, sitemap coverage, and a color-only change to homepage HTML.`);

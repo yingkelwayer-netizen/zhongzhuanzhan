@@ -1,60 +1,79 @@
-"""Only send the approved HTML, never a command/script or a site archive."""
-import hashlib
+"""Transmit the fixed white-CN release, never a path, script or archive."""
 import os
 import re
+import runpy
 import subprocess
+import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-PAGE = 'insights/resume-enforcement-after-termination.html'
-OLD = 'd362d8fcfff8ed65f156cd5fdc83abbc913f6ed069a0e7da8cefbba79ae23519'
-NEW = '530ce67f5bde106dbac80abd6c0182564fe05105914144835689d1ec9c90d743'
+# Isolated mode excludes the script directory; load the sibling by absolute path.
+pins = runpy.run_path(str(Path(__file__).resolve().with_name('receive.py')))
+NAMES, OLD, NEW = pins['NAMES'], pins['OLD'], pins['NEW']
+BATCH, HEADER = pins['BATCH'], pins['HEADER']
+check = pins['require']
 
 
-def check(ok, message):
-    if not ok:
-        raise RuntimeError(message)
+def packet(root):
+    result = bytearray(HEADER)
+    for name in NAMES:
+        path = root / name
+        check(path.resolve(strict=True) == path and path.is_file(), 'Invalid source')
+        data = path.read_bytes()
+        check(pins['spec'](data) == NEW[name], 'Not approved: ' + name)
+        result.extend(data)
+    return bytes(result) + b'END\n'
+
+
+def probe(name, expected):
+    url = 'https://zonghuin.com/' + ('' if name == 'index.html' else name)
+    result = subprocess.check_output([
+        'curl', '-q', '-sS', '--max-time', '12', '--max-filesize', '1048576',
+        '-H', 'Cache-Control: no-cache', '-w', '%{http_code}', url], timeout=15)
+    if name in expected:
+        check(result[-3:] == b'200' and pins['spec'](result[:-3]) == expected[name],
+              'HTTP status or digest mismatch: ' + name)
+    else:
+        check(result[-3:] == b'404', 'Asset must not exist: ' + name)
+    return name + ' ' + result[-3:].decode() + ' ' + pins['digest'](result[:-3])
 
 
 def verify(expected):
-    for name in (PAGE, 'index.html', 'insights.html'):
-        url = 'https://zonghuin.com/' + ('' if name == 'index.html' else name)
-        result = subprocess.check_output([
-            'curl', '-q', '-fsS', '--max-time', '12', '--max-filesize', '1048576',
-            '-H', 'Cache-Control: no-cache', '-w', '%{http_code}', url])
-        wanted = expected if name == PAGE else hashlib.sha256(Path(name).read_bytes()).hexdigest()
-        check(result[-3:] == b'200' and hashlib.sha256(result[:-3]).hexdigest() == wanted,
-              'Live check failed: ' + name)
-        print(name, '200', wanted, flush=True)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for line in pool.map(lambda f: probe(f, expected), NAMES):
+            print(line, flush=True)
 
 
 def transaction(proc, mode, data):
+    proc.stdin.write(data)
+    proc.stdin.flush()
+    line = proc.stdout.readline(160)
     if mode == 'preflight':
-        check(proc.stdout.readline() == b'READY\n', 'Preflight failed')
+        check(line == ('READY ' + BATCH + '\n').encode(), 'Preflight failed')
         return
-    proc.stdin.write(str(len(data)).encode() + b'\n' + data)
-    proc.stdin.flush()
-    result = proc.stdout.readline(128)
-    check(re.fullmatch(rb'ACTIVE tmp[a-zA-Z0-9_-]+\n', result), 'Activation refused')
-    print(result.decode().strip(), flush=True)
+    match = re.fullmatch(rb'ACTIVE (white-[a-zA-Z0-9_-]+) ([a-f0-9]{32})\n', line)
+    check(match, 'Activation refused')
+    print('Backup:', match[1].decode(), flush=True)
     verify(NEW)
-    proc.stdin.write(b'CONFIRM\n')
+    proc.stdin.write(b'CONFIRM ' + match[2] + b'\n')
     proc.stdin.flush()
-    check(proc.stdout.readline() == b'CONFIRMED\n', 'Confirmation failed')
+    check(proc.stdout.readline(100) == ('CONFIRMED ' + BATCH + '\n').encode(),
+          'Confirmation not acknowledged; inspect live state before retrying')
 
 
 def main():
     mode = os.environ['MODE']
-    check(mode in ('preflight', 'publish'), 'Invalid operation')
+    check(mode in pins['MODES'], 'Invalid operation')
+    data = packet(Path.cwd())
+    check(os.environ['DIGEST'] == pins['digest'](data), 'Build packet mismatch')
     key = os.environ.pop('DEPLOY_KEY').strip()
     host = os.environ.pop('HOST_KEY').strip()
     port = os.environ.pop('SSH_PORT').strip()
     check(re.fullmatch(r'[1-9][0-9]{0,4}', port) and int(port) <= 65535, 'Invalid SSH port')
     check(key.startswith('-----BEGIN OPENSSH PRIVATE KEY-----') and
           re.fullmatch(r'ssh-ed25519 [A-Za-z0-9+/]+=*', host), 'Missing or invalid credentials')
-    data = Path(PAGE).read_bytes()
-    if mode == 'publish':
-        check(hashlib.sha256(data).hexdigest() == NEW, 'Not the approved article')
+    # Never pass deployment credentials to curl or ssh in their environment.
     verify(OLD)
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as folder:
@@ -79,10 +98,36 @@ def main():
         except Exception:
             # Closing stdin without CONFIRM requests rollback even on a failed HTTP check.
             if mode == 'publish':
-                verify(OLD)
+                try:
+                    verify(OLD)
+                except Exception:
+                    print('Rollback not verified. Inspect live files and backup; do not retry.')
             raise
     verify(NEW if mode == 'publish' else OLD)
 
 
+def check_scope():
+    base = pins['BASE']
+    changes = subprocess.check_output([
+        'git', 'diff', '--no-renames', '--name-only', '-z', base, 'HEAD']).decode().split('\0')
+    allowed = set(NAMES) | {
+        'build.js', 'config.json', 'tests/about-output.test.js', 'tests/seo-output.test.js',
+        '.github/workflows/deploy.yml', 'ops/receive.py', 'ops/publish.py',
+        'tests/test_release.py', 'tests/deploy-workflow.test.js'}
+    check(set(changes[:-1]) == allowed, 'Unexpected release scope')
+    for name in OLD:
+        data = subprocess.check_output(['git', 'show', base + ':' + name])
+        check(pins['spec'](data) == OLD[name], 'Baseline mismatch: ' + name)
+    for name in set(NEW) - set(OLD):
+        check(not subprocess.check_output(['git', 'ls-tree', base, '--', name]),
+              'Expected new file')
+
+
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--digest']:
+        print(pins['digest'](packet(Path.cwd())))
+    elif sys.argv[1:] == ['--check-scope']:
+        check_scope()
+    else:
+        check(len(sys.argv) == 1, 'Unexpected arguments')
+        main()

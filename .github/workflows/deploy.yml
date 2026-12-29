@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'verify: tests only; preflight: no activation; publish: approved article only'
+        description: 'verify: tests only; preflight: no activation; publish: approved 14-file white-CN batch only'
         type: choice
         required: true
         default: verify
@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
@@ -41,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code HEAD -- '*.html' robots.txt sitemap.xml style.css assets
-          digest=$(sha256sum insights/resume-enforcement-after-termination.html | cut -d' ' -f1)
+          digest=$(python3 -I -B ops/publish.py --digest)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   publish:
@@ -58,6 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Reject stale runs or mismatched build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,9 +68,12 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo "$DIGEST  insights/resume-enforcement-after-termination.html" | sha256sum -c -
+          test "$(git show -s --format=%P HEAD)" = "a91f413842c156235e6c24c72d5377b524fbbb24"
+          test "$(python3 -I -B ops/publish.py --digest)" = "$DIGEST"
+          python3 -I -B ops/publish.py --check-scope
       - name: Restricted publisher with verified host and rollback
         env:
+          DIGEST: ${{ needs.build.outputs.digest }}
           MODE: ${{ inputs.mode }}
           DEPLOY_KEY: ${{ secrets.ZONGHUIN_DEPLOY_KEY }}
           HOST_KEY: ${{ secrets.ZONGHUIN_HOST_KEY }}

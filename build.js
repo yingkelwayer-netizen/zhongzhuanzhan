@@ -640,6 +640,28 @@ function buildHomePage() {
 </html>`;
 }
 
+function renderMasthead(file, { nested = false, share = false } = {}) {
+  return `<header class="masthead" id="page-top">
+      <div class="masthead-row">
+        <a href="${nested ? '../' : './'}" class="brand-link" aria-label="返回牛宗汇律师首页">
+          <span class="brand-mark" aria-hidden="true">牛</span>
+          <span>${escapeHtml(config.site.name)}</span>
+        </a>
+        ${nested ? renderArticleSiteNav() : renderSiteNav(file)}
+        ${share ? renderShareButton('content-share-button') : ''}
+      </div>
+    </header>`;
+}
+
+function renderTrail(name, nested = false) {
+  const prefix = nested ? '../' : './';
+  return `<nav class="breadcrumb" aria-label="面包屑导航">
+        <a href="${prefix}">首页</a><span aria-hidden="true">/</span>
+        ${nested ? '<a href="../insights.html">文章与观点</a><span aria-hidden="true">/</span>' : ''}
+        <span aria-current="page">${escapeHtml(name)}</span>
+      </nav>`;
+}
+
 function renderContentLinks(links = []) {
   if (!links.length) return '';
   return `<div class="content-link-list">${links.map((link) => {
@@ -657,9 +679,9 @@ function renderContentLinks(links = []) {
   }).join('')}</div>`;
 }
 
-function renderContentSection(section, className = '') {
+function renderContentSection(section, className = '', id = '') {
   return `
-        <section class="content-section${className}">
+        <section class="content-section${className}"${id ? ` id="${id}"` : ''}>
           <h2>${escapeHtml(section.heading)}</h2>
           ${(section.paragraphs || []).map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}
           ${(section.bullets || []).length ? `<ul>${section.bullets.map((bullet) => `<li>${escapeHtml(bullet)}</li>`).join('')}</ul>` : ''}
@@ -667,68 +689,98 @@ function renderContentSection(section, className = '') {
         </section>`;
 }
 
-function renderAboutProfile(page) {
+function renderProfile(page) {
   return `<header class="about-profile-hero">
-        <div class="about-profile-copy">
-          <p class="about-profile-kicker">${escapeHtml(page.eyebrow)}</p>
+        <section class="about-profile-copy" aria-label="执业简介">
+          <p class="section-label">${escapeHtml(page.eyebrow)}</p>
           <h1>${escapeHtml(page.heading)}</h1>
-          <p class="about-profile-role">${escapeHtml(config.profile.role_line)}</p>
-        </div>
+          <p class="about-role">${escapeHtml(config.profile.role_line)}</p>
+          <p class="about-license">执业证号：<a href="${escapeHtml(config.profile.license_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(config.profile.license_number)}</a></p>
+          <p class="about-lead">${escapeHtml(page.lead)}</p>
+        </section>
         <figure class="about-portrait-stage">
           ${renderPicture({ className: 'about-portrait-image', alt: config.profile.image_alt, eager: true })}
           <figcaption>${escapeHtml(config.profile.full_name)} · ${escapeHtml(config.profile.firm)}</figcaption>
         </figure>
       </header>
-      <section class="about-intro" aria-label="执业简介">
-        <p class="about-license">执业证号：<a href="${escapeHtml(config.profile.license_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(config.profile.license_number)}</a></p>
-        <p class="about-lead">${escapeHtml(page.lead)}</p>
-      </section>`;
+      <div class="bio-layout">
+        ${page.sections.map((section) => renderContentSection(section, ' about-section')).join('')}
+      </div>`;
+}
+
+function renderPageIntro(page, art) {
+  return `<header class="page-intro${art ? ' illustrated' : ''}">
+        <div>
+          <p class="section-label">${escapeHtml(page.eyebrow)}</p>
+          <h1>${escapeHtml(page.heading)}</h1>
+          <p class="page-lead">${escapeHtml(page.lead)}</p>
+        </div>
+        ${art ? `<img class="ink-view" src="./assets/${art}.webp" width="1774" height="887" fetchpriority="high" alt="">` : ''}
+      </header>`;
+}
+
+function renderServices(page) {
+  return `${renderPageIntro(page, 'beijing-skyline')}
+      <div class="practices">${page.sections.map((section) => renderContentSection(section, ' practice')).join('')}</div>`;
+}
+
+function renderLibrary(page) {
+  const [research, updates, notes] = page.sections;
+  return `${renderPageIntro(page, 'beijing-turret')}
+      <div class="journal">
+        ${renderContentSection(research, ' research-index')}
+        <div class="journal-rail">
+          ${renderContentSection(updates, ' reports')}
+          ${renderContentSection(notes, ' editorial-note')}
+        </div>
+      </div>`;
+}
+
+function renderContact(page) {
+  const [phones, mail, guidance] = page.sections;
+  return `<div class="contact-layout">
+        <div class="contact-summary">
+          ${renderPageIntro(page)}
+          ${renderContentSection(guidance, ' first-contact')}
+        </div>
+        <div class="contact-book">
+          ${renderContentSection(phones, ' phone-list')}
+          ${renderContentSection(mail, ' mail-list')}
+        </div>
+      </div>`;
+}
+
+function renderAction(href, label) {
+  return `<a class="content-cta" href="${href}">${escapeHtml(label)}<span aria-hidden="true">${icons.arrow}</span></a>`;
 }
 
 function buildContentPage(page) {
   const file = page.file;
+  const renderSection = {
+    'about.html': renderProfile,
+    'services.html': renderServices,
+    'insights.html': renderLibrary,
+    'contact.html': renderContact
+  }[file];
+  if (!renderSection) throw new Error(`Unknown page layout: ${file}`);
   const isAbout = file === 'about.html';
-  const isContact = file === 'contact.html';
-  const pageIntro = isAbout ? renderAboutProfile(page) : `<header class="content-hero">
-        <p class="content-eyebrow">${escapeHtml(page.eyebrow)}</p>
-        <h1>${escapeHtml(page.heading)}</h1>
-        <p class="content-lead">${escapeHtml(page.lead)}</p>
-      </header>
-      `;
-  const ctaHref = isContact ? './' : './contact.html';
-  const ctaLabel = isContact ? '返回首页' : '联系牛宗汇律师';
-  const bodyClass = isAbout ? 'content-body about-body' : 'content-body';
-  const mainClass = isAbout ? 'content-main about-main' : 'content-main';
-  const disclaimer = page.disclaimer || config.profile.disclaimer;
-
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>${renderHead({ file, title: page.title, description: page.description, navName: page.nav_name, preloadHero: isAbout })}
 </head>
-<body class="${bodyClass}">
-  <div class="ambient-backdrop" aria-hidden="true"></div>
+<body class="content-body ${file.replace('.html', '')}-body">
   <div class="content-shell">
-    <header class="content-topbar">
-      <a href="./" class="brand-link" aria-label="返回牛宗汇律师首页">
-        <span class="brand-mark" aria-hidden="true">牛</span>
-        <span>${escapeHtml(config.site.name)}</span>
-      </a>
-      ${renderShareButton('content-share-button')}
-    </header>
-    ${renderSiteNav(file)}
-
-    <main class="${mainClass}">
-      <nav class="breadcrumb" aria-label="面包屑导航">
-        <a href="./">首页</a><span aria-hidden="true">/</span><span aria-current="page">${escapeHtml(page.nav_name)}</span>
-      </nav>
-      ${pageIntro}
-      ${page.sections.map((section) => renderContentSection(section, isAbout ? ' about-section' : '')).join('')}
-
-      <aside class="legal-note${isAbout ? ' about-legal-note' : ''}">
-        <strong>重要说明</strong>
-        <p>${escapeHtml(disclaimer)}</p>
-      </aside>
-      <a class="content-cta${isAbout ? ' about-cta' : ''}" href="${ctaHref}">${ctaLabel}<span aria-hidden="true">${icons.arrow}</span></a>
+    ${renderMasthead(file, { share: true })}
+    <main class="content-main${isAbout ? ' about-main' : ''}">
+      ${renderTrail(page.nav_name)}
+      ${renderSection(page)}
+      <div class="closing">
+        <aside class="legal-note">
+          <strong>重要说明</strong>
+          <p>${escapeHtml(page.disclaimer || config.profile.disclaimer)}</p>
+        </aside>
+        ${file === 'contact.html' ? renderAction('./', '返回首页') : renderAction('./contact.html', '联系牛宗汇律师')}
+      </div>
     </main>
     ${renderFooter()}
   </div>
@@ -737,75 +789,122 @@ function buildContentPage(page) {
 </html>`;
 }
 
-function buildArticlePage(article) {
-  const relatedArticles = article.related
-    .map((slug) => articles.find((item) => item.slug === slug))
-    .filter(Boolean);
-  const publicationDate = article.published.replace(/-/g, '年').replace(/年(\d{2})年/, '年$1月') + '日';
-  const modifiedDate = article.modified.replace(/-/g, '年').replace(/年(\d{2})年/, '年$1月') + '日';
+function renderDirectory(entries, label) {
+  return `<nav class="contents" aria-label="${label}">
+          <details open>
+            <summary>${label}<span aria-hidden="true"></span></summary>
+            <ol>${entries.map(({ heading, id }) => `<li><a href="#${id}">${escapeHtml(heading)}</a></li>`).join('')}</ol>
+          </details>
+          <a class="to-top" href="#page-top">返回顶部<span aria-hidden="true">${icons.arrow}</span></a>
+        </nav>`;
+}
 
+// The visible links work without JS. On small screens collapse only the index, never the article.
+function renderReadingScript() {
+  return `<script>
+    (() => {
+      const menu = document.querySelector('.contents details');
+      const small = matchMedia('(max-width: 840px)');
+      const fit = () => { menu.open = !small.matches; };
+      fit();
+      small.addEventListener?.('change', fit);
+      const links = [...menu.querySelectorAll('a')];
+      const targets = links.map(link => document.getElementById(link.hash.slice(1)));
+      menu.addEventListener('click', event => {
+        if (small.matches && event.target.closest('a')) menu.open = false;
+      });
+      let previous = -1;
+      let scheduled = false;
+      function mark() {
+        scheduled = false;
+        let active = 0;
+        targets.forEach((target, index) => {
+          if (target.getBoundingClientRect().top <= 105) active = index;
+        });
+        if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2) {
+          // Several short closing sections may share the same final scroll position.
+          const selected = links.findIndex(link => link.hash === location.hash);
+          const top = targets[selected]?.getBoundingClientRect().top;
+          active = top >= 0 && top < innerHeight ? selected : targets.length - 1;
+        }
+        if (previous === active) return;
+        links[previous]?.removeAttribute('aria-current');
+        links[active].setAttribute('aria-current', 'location');
+        previous = active;
+      }
+      function schedule() {
+        if (scheduled) return;
+        scheduled = true;
+        requestAnimationFrame(mark);
+      }
+      addEventListener('scroll', schedule, { passive: true });
+      addEventListener('resize', schedule);
+      addEventListener('hashchange', schedule);
+      mark();
+    })();
+  </script>`;
+}
+
+function buildArticlePage(article) {
+  const relatedArticles = article.related.map(slug => articles.find(item => item.slug === slug)).filter(Boolean);
+  const formatDate = date => date.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$1年$2月$3日');
+  const publicationDate = formatDate(article.published);
+  const modifiedDate = formatDate(article.modified);
+  const sections = article.sections.map((section, i) => ({ ...section, id: `section-${i + 1}` }));
+  const entries = [...sections, { id: 'sources', heading: '现行官方法源' }, { id: 'related', heading: '相关阅读' }];
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>${renderArticleHead(article)}
 </head>
-<body class="content-body">
-  <div class="ambient-backdrop" aria-hidden="true"></div>
+<body class="content-body article-body">
   <div class="content-shell">
-    <header class="content-topbar">
-      <a href="../" class="brand-link" aria-label="返回牛宗汇律师首页">
-        <span class="brand-mark" aria-hidden="true">牛</span>
-        <span>${escapeHtml(config.site.name)}</span>
-      </a>
-    </header>
-    ${renderArticleSiteNav()}
-
+    ${renderMasthead(article.file, { nested: true })}
+    <main>
     <article id="${escapeHtml(article.id)}" data-article-id="${escapeHtml(article.id)}" class="content-main">
-      <nav class="breadcrumb" aria-label="面包屑导航">
-        <a href="../">首页</a><span aria-hidden="true">/</span><a href="../insights.html">文章与观点</a><span aria-hidden="true">/</span><span aria-current="page">${escapeHtml(article.heading)}</span>
-      </nav>
-      <header class="content-hero">
-        <p class="content-eyebrow">${escapeHtml(article.eyebrow)}</p>
+      ${renderTrail(article.heading, true)}
+      <header class="reading-heading">
+        <p class="section-label">${escapeHtml(article.eyebrow)}</p>
         <h1>${escapeHtml(article.heading)}</h1>
-        <p class="content-lead">${escapeHtml(article.lead)}</p>
+        <section class="byline" aria-labelledby="article-information-${escapeHtml(article.slug)}">
+          <h2 id="article-information-${escapeHtml(article.slug)}">文章信息</h2>
+          <ul>
+            <li>作者：${escapeHtml(config.profile.full_name)}律师</li>
+            <li>发布日期：${publicationDate}</li>
+            <li>更新时间：${modifiedDate}</li>
+          </ul>
+        </section>
       </header>
-
-      <section class="content-section" aria-labelledby="article-information-${escapeHtml(article.slug)}">
-        <h2 id="article-information-${escapeHtml(article.slug)}">文章信息</h2>
-        <ul>
-          <li>作者：${escapeHtml(config.profile.full_name)}律师</li>
-          <li>发布日期：${publicationDate}</li>
-          <li>更新时间：${modifiedDate}</li>
-          <li>适用范围：${escapeHtml(article.scope)}</li>
-        </ul>
-      </section>
-      ${article.sections.map((section) => renderContentSection(section)).join('')}
-
-      <section class="content-section">
-        <h2>现行官方法源</h2>
-        <p>以下链接均指向全国人大、最高人民法院或人民法院的公开法源，便于核对条文与适用背景。</p>
-        ${renderContentLinks(article.sources)}
-      </section>
-
-      <div data-article-interactions-root data-article-id="${escapeHtml(article.id)}" aria-hidden="true"></div>
-
-      <section class="content-section">
-        <h2>相关阅读</h2>
-        ${renderContentLinks(relatedArticles.map((related) => ({
-          name: related.heading,
-          description: related.description,
-          url: `./${related.slug}`
-        })))}
-      </section>
-
-      <aside class="legal-note">
-        <strong>重要说明</strong>
-        <p>本文仅基于截至${modifiedDate}现行公开法源进行一般性实务研究，不构成对任何具体案件的法律意见。个案应结合事实、证据、程序阶段和最新规则独立判断。</p>
-      </aside>
-      <a class="content-cta" href="../insights.html">返回文章与观点<span aria-hidden="true">${icons.arrow}</span></a>
+      <div class="reading-layout">
+        ${renderDirectory(entries, '本文目录')}
+        <div class="prose">
+          <p class="answer">${escapeHtml(article.lead)}</p>
+          <p class="scope">适用范围：${escapeHtml(article.scope)}</p>
+          ${sections.map(section => renderContentSection(section, '', section.id)).join('')}
+          <section class="content-section references" id="sources">
+            <h2>现行官方法源</h2>
+            <p>以下链接均指向全国人大、最高人民法院或人民法院的公开法源，便于核对条文与适用背景。</p>
+            ${renderContentLinks(article.sources)}
+          </section>
+          <div data-article-interactions-root data-article-id="${escapeHtml(article.id)}" aria-hidden="true"></div>
+          <section class="content-section suggested" id="related">
+            <h2>相关阅读</h2>
+            ${renderContentLinks(relatedArticles.map(related => ({
+              name: related.heading, description: related.description, url: `./${related.slug}`
+            })))}
+          </section>
+          <aside class="legal-note">
+            <strong>重要说明</strong>
+            <p>本文仅基于截至${modifiedDate}现行公开法源进行一般性实务研究，不构成对任何具体案件的法律意见。个案应结合事实、证据、程序阶段和最新规则独立判断。</p>
+          </aside>
+          ${renderAction('../insights.html', '返回文章与观点')}
+        </div>
+      </div>
     </article>
+    </main>
     ${renderArticleFooter()}
   </div>
   ${renderCopyrightAndShareScript(article.description)}
+  ${renderReadingScript()}
 </body>
 </html>`;
 }
@@ -841,29 +940,31 @@ function buildPrivacyPage() {
     }
   ];
 
+  const entries = privacySections.map((section, i) => ({ ...section, id: `policy-${i + 1}` }));
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>${renderHead({ file, title, description, navName: '隐私权政策', noindex: true })}
 </head>
-<body class="content-body">
-  <div class="ambient-backdrop" aria-hidden="true"></div>
+<body class="content-body privacy-body">
   <div class="content-shell">
-    <header class="content-topbar">
-      <a href="./" class="brand-link"><span class="brand-mark" aria-hidden="true">牛</span><span>${escapeHtml(config.site.name)}</span></a>
-    </header>
-    ${renderSiteNav(file)}
+    ${renderMasthead(file)}
     <main class="content-main">
-      <nav class="breadcrumb" aria-label="面包屑导航"><a href="./">首页</a><span aria-hidden="true">/</span><span aria-current="page">隐私权政策</span></nav>
-      <header class="content-hero">
-        <p class="content-eyebrow">隐私权政策</p>
+      ${renderTrail('隐私权政策')}
+      <header class="reading-heading">
         <h1>隐私权政策</h1>
-        <p class="content-lead">最近更新：2026年8月8日</p>
+        <p class="policy-date">最近更新：2026年8月8日</p>
       </header>
-      ${privacySections.map((section) => renderContentSection(section)).join('')}
+      <div class="reading-layout">
+        ${renderDirectory(entries, '政策目录')}
+        <div class="prose">
+          ${entries.map(section => renderContentSection(section, '', section.id)).join('')}
+        </div>
+      </div>
     </main>
     ${renderFooter()}
   </div>
   ${renderCopyrightAndShareScript(description)}
+  ${renderReadingScript()}
 </body>
 </html>`;
 }

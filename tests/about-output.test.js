@@ -54,19 +54,18 @@ assert.strictEqual(person.jobTitle, config.profile.job_title);
 assert.strictEqual(person.worksFor.url, config.profile.firm_url);
 assert.strictEqual(person.address.addressLocality, '北京市');
 
-assert.match(styles, /\.about-body \.content-shell\s*{[^}]*width:\s*min\(680px, 100%\)/s, 'Desktop About must retain the 680px vertical frame');
-assert.match(styles, /\.about-profile-hero\s*{[^}]*background:\s*linear-gradient\(180deg, #ededee 0%, #f8f8fa 100%\)/s, 'Only the portrait hero gets the Apple-inspired light surface');
-assert.match(styles, /\.about-profile-hero::after\s*{[^}]*rgba\(246, 246, 248, 0\.98\)/s);
-assert.match(styles, /\.about-profile-copy\s*{[^}]*color:\s*#1d1d1f/s, 'Portrait copy must remain legible on the light surface');
-assert.match(styles, /\.about-body\s*{[^}]*--about-paper:\s*var\(--bg-color\)/s, 'The rest of About must retain the site dark palette');
-
-const mobileStart = styles.indexOf('@media (max-width: 720px)');
-const mobileEnd = styles.indexOf('@media (max-width: 480px)', mobileStart);
-assert(mobileStart >= 0 && mobileEnd > mobileStart, 'About must define its mobile composition');
-const mobileBlock = styles.slice(mobileStart, mobileEnd);
-assert.match(mobileBlock, /\.about-profile-hero\s*{[^}]*display:\s*grid[^}]*background:\s*#fff/s);
-assert.match(mobileBlock, /\.about-portrait-stage\s*{[^}]*order:\s*1[^}]*height:\s*300px/s, 'Portrait must precede copy on mobile');
-assert.match(mobileBlock, /\.about-profile-copy\s*{[^}]*order:\s*2/s, 'Copy must follow portrait on mobile');
+assert.match(styles, /\.content-body\s*{[^}]*background:\s*#fff;/s, 'The entire About page uses white paper');
+assert.match(styles, /\.about-profile-hero\s*{[^}]*display:\s*grid[^}]*grid-template-columns:\s*1fr 47%/s, 'Wide screens give the portrait its own column');
+assert.match(styles, /\.about-portrait-image\s*{[^}]*object-fit:\s*cover/s);
+assert.match(styles, /\.bio-layout\s*{[^}]*grid-template-columns:\s*1\.55fr 1fr/s);
+assert.match(about, /<section class="about-profile-copy" aria-label="执业简介">/);
+assert(about.includes(aboutConfig.lead), 'About must retain the original introduction');
+const mobileStart = styles.indexOf('@media (max-width: 660px)');
+assert(mobileStart >= 0, 'About must define its mobile composition');
+const mobileBlock = styles.slice(mobileStart);
+assert.match(mobileBlock, /\.about-profile-hero\s*{[^}]*display:\s*flex[^}]*flex-direction:\s*column/s);
+assert.match(mobileBlock, /\.about-portrait-stage\s*{[^}]*order:\s*-1/s, 'Portrait must precede copy on mobile');
+assert.match(mobileBlock, /\.about-portrait-image\s*{[^}]*aspect-ratio:\s*1\.55/s);
 
 for (const page of config.pages.filter((page) => page.file !== 'about.html')) {
   const html = read(page.file);
