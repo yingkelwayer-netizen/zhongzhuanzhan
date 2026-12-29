@@ -57,14 +57,34 @@ class Release(unittest.TestCase):
         r.receive(self.root, self.state, mode, stream, respond)
 
     def test_exact_scope(self):
-        self.assertEqual(r.BATCH, 'dc76a2806c9fa3a40f0433096b10417c569575ad4d41bda00db84741cb8ec87d')
-        self.assertEqual(r.SIZE, 663353)
-        self.assertEqual(set(r.NEW) - set(r.OLD), {
-            'assets/beijing-skyline.webp', 'assets/beijing-turret.webp'})
-        self.assertEqual(len({Path(f).name for f in r.NAMES}), 14)
+        self.assertEqual(r.BATCH, r.digest(Path('ops/release.txt').read_bytes()))
+        self.assertEqual(r.SIZE, sum(map(len, self.new.values())))
+        self.assertEqual(set(r.OLD), set(r.NEW))
+        self.assertEqual(len({Path(f).name for f in r.ALLOWED}), len(r.ALLOWED))
         self.assertEqual({f: r.spec(d) for f, d in self.old.items()}, r.OLD)
         self.assertEqual({f: r.spec(d) for f, d in self.new.items()}, r.NEW)
-        self.assertEqual(r.digest(self.packet), 'ed4566688f24e146abd5de8decd9f4d7e895c5b1f2f73ed62f19965f3e37609e')
+        self.assertEqual(self.packet, ('STATIC2 ' + r.BATCH + '\n').encode() +
+                         b''.join(self.new[f] for f in sorted(self.new)) + b'END\n')
+
+    def test_reject_unapproved_manifest(self):
+        base, row = r.MANIFEST.splitlines()[:2]
+        name, size, sha, next_size, next_sha = row.split()
+        for path in [b'../style.css', b'/style.css', b'ops/receive.py', b'.htaccess',
+                     b'assets/../style.css', b'new.html', b'index.php', b'style.css\x00']:
+            with self.assertRaises(RuntimeError):
+                r.parse_plan(base + b'\n' + row.replace(name, path, 1) + b'\n')
+        for line in [row + b'\n' + row, row.replace(size, b'9999999', 1),
+                     row.replace(sha, next_sha), row.replace(next_sha, b'BAD'), b'']:
+            with self.assertRaises(RuntimeError):
+                r.parse_plan(base + b'\n' + line + b'\n')
+
+    def test_new_batch_requires_no_program_change(self):
+        raw = ('a' * 40 + '\n' + 'about.html 32 ' + '0' * 64 + ' 40 ' + '1' * 64 +
+               '\nstyle.css 33 ' + '2' * 64 + ' 34 ' + '3' * 64 + '\n').encode()
+        base, old, new = r.parse_plan(raw)
+        self.assertEqual(sorted(new), ['about.html', 'style.css'])
+        self.assertEqual(old['style.css'][0], 33)
+        self.assertNotEqual(r.digest(raw), r.BATCH)
 
     def test_preflight_is_read_only_on_site(self):
         self.request('preflight')
@@ -109,26 +129,27 @@ class Release(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.request()
             (self.root / f).write_bytes(self.old[f])
-        image = self.root / r.ORDER[0]
-        image.write_bytes(b'existing')
-        with self.assertRaises(RuntimeError):
+        target = self.root / r.NAMES[0]
+        target.rename(self.state / 'missing')
+        with self.assertRaises(FileNotFoundError):
             self.request()
-        self.assertEqual(image.read_bytes(), b'existing')
         self.assertFalse(self.events)
 
     def test_hardlink(self):
-        os.link(self.root / 'index.html', self.state / 'linked')
+        os.link(self.root / r.NAMES[0], self.state / 'linked')
         with self.assertRaises(RuntimeError):
             self.request()
         self.snapshot(self.old)
 
     @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux paths')
     def test_symlinked_directory(self):
-        (self.root / 'assets').rename(self.root / 'outside')
-        (self.root / 'assets').symlink_to(self.root / 'outside')
+        actual = self.root
+        self.root = actual.parent / 'linked'
+        self.root.symlink_to(actual, target_is_directory=True)
         with self.assertRaises(RuntimeError):
             self.request()
-        self.assertFalse(list((self.root / 'outside').iterdir()))
+        self.root = actual
+        self.snapshot(self.old)
 
     def test_backup_failure(self):
         with patch.object(r, 'stage', side_effect=OSError('disk full')):
@@ -138,7 +159,7 @@ class Release(unittest.TestCase):
 
     def test_interrupt_after_each_switch(self):
         original = r.sync_dir
-        for position in range(1, 15):
+        for position in range(1, len(self.new) + 1):
             count = 0
 
             def fail_once(directory):
@@ -168,28 +189,29 @@ class Release(unittest.TestCase):
 
     def test_external_change_preserved(self):
         def conflict(_):
-            (self.root / 'contact.html').write_bytes(b'foreign')
+            (self.root / r.NAMES[0]).write_bytes(b'foreign')
         with self.assertRaisesRegex(RuntimeError, 'Manual review'):
             self.request(reply=conflict)
-        self.snapshot(dict(self.old, **{'contact.html': b'foreign'}))
+        self.snapshot(dict(self.old, **{r.NAMES[0]: b'foreign'}))
 
     def test_failed_http_check_withholds_confirmation(self):
         class Channel:
             stdin = io.BytesIO()
-            stdout = io.BytesIO(b'ACTIVE white-test ' + b'0' * 32 + b'\n')
+            stdout = io.BytesIO(b'ACTIVE static-test ' + b'0' * 32 + b'\n')
         with patch.object(p, 'verify', side_effect=RuntimeError('HTTP mismatch')):
             with self.assertRaisesRegex(RuntimeError, 'HTTP mismatch'):
                 p.transaction(Channel, 'publish', self.packet)
         self.assertTrue(Channel.stdin.getvalue() == self.packet)
 
     def test_http_status_and_bytes(self):
-        f = 'index.html'
+        f = r.NAMES[0]
         for data in (self.new[f] + b'301', self.old[f] + b'200', b'200'):
             with patch.object(subprocess, 'check_output', return_value=data):
                 with self.assertRaises(RuntimeError):
                     p.probe(f, r.NEW)
         with patch.object(subprocess, 'check_output', return_value=b'404'):
-            p.probe(r.ORDER[0], r.OLD)
+            with self.assertRaises(RuntimeError):
+                p.probe(r.ORDER[0], r.OLD)
             with self.assertRaises(RuntimeError):
                 p.probe(r.ORDER[0], r.NEW)
 

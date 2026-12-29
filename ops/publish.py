@@ -1,4 +1,4 @@
-"""Transmit the fixed white-CN release, never a path, script or archive."""
+"""Transmit the approved static changes, never a path, script or archive."""
 import os
 import re
 import runpy
@@ -31,11 +31,8 @@ def probe(name, expected):
     result = subprocess.check_output([
         'curl', '-q', '-sS', '--max-time', '12', '--max-filesize', '1048576',
         '-H', 'Cache-Control: no-cache', '-w', '%{http_code}', url], timeout=15)
-    if name in expected:
-        check(result[-3:] == b'200' and pins['spec'](result[:-3]) == expected[name],
-              'HTTP status or digest mismatch: ' + name)
-    else:
-        check(result[-3:] == b'404', 'Asset must not exist: ' + name)
+    check(result[-3:] == b'200' and pins['spec'](result[:-3]) == expected[name],
+          'HTTP status or digest mismatch: ' + name)
     return name + ' ' + result[-3:].decode() + ' ' + pins['digest'](result[:-3])
 
 
@@ -52,7 +49,7 @@ def transaction(proc, mode, data):
     if mode == 'preflight':
         check(line == ('READY ' + BATCH + '\n').encode(), 'Preflight failed')
         return
-    match = re.fullmatch(rb'ACTIVE (white-[a-zA-Z0-9_-]+) ([a-f0-9]{32})\n', line)
+    match = re.fullmatch(rb'ACTIVE (static-[a-zA-Z0-9_-]+) ([a-f0-9]{32})\n', line)
     check(match, 'Activation refused')
     print('Backup:', match[1].decode(), flush=True)
     verify(NEW)
@@ -106,28 +103,38 @@ def main():
     verify(NEW if mode == 'publish' else OLD)
 
 
-def check_scope():
+def check_scope(staged=False):
+    def git(*args):
+        return subprocess.check_output(['git', *args])
+
     base = pins['BASE']
-    changes = subprocess.check_output([
-        'git', 'diff', '--no-renames', '--name-only', '-z', base, 'HEAD']).decode().split('\0')
-    allowed = set(NAMES) | {
-        'build.js', 'config.json', 'tests/about-output.test.js', 'tests/seo-output.test.js',
+    parent = git('rev-parse', 'HEAD') if staged else git('show', '-s', '--format=%P', 'HEAD')
+    check(parent.decode().strip() == base, 'Unexpected parent')
+    args = ['--cached', base] if staged else [base, 'HEAD']
+    changes = git('diff', '--no-renames', '--name-only', '-z', *args)
+    changed = set(changes.decode().split('\0')[:-1])
+    support = {
+        'ops/release.txt', 'ops/plan.py', 'build.js', 'articles.json', 'config.json',
+        'tests/about-output.test.js', 'tests/seo-output.test.js',
         '.github/workflows/deploy.yml', 'ops/receive.py', 'ops/publish.py',
         'tests/test_release.py', 'tests/deploy-workflow.test.js'}
-    check(set(changes[:-1]) == allowed, 'Unexpected release scope')
-    for name in OLD:
-        data = subprocess.check_output(['git', 'show', base + ':' + name])
-        check(pins['spec'](data) == OLD[name], 'Baseline mismatch: ' + name)
-    for name in set(NEW) - set(OLD):
-        check(not subprocess.check_output(['git', 'ls-tree', base, '--', name]),
-              'Expected new file')
+    check(set(NAMES) | {'ops/release.txt'} <= changed <= set(NAMES) | support,
+          'Unexpected release scope')
+    ref = '' if staged else 'HEAD'
+    for name in changed:
+        entry = git('ls-files', '--stage', '--', name) if staged else git('ls-tree', ref, '--', name)
+        check(entry.startswith(b'100644 '), 'Not a regular file: ' + name)
+    check(git('show', ref + ':ops/release.txt') == pins['MANIFEST'], 'Uncommitted plan')
+    for name in NAMES:
+        check(pins['spec'](git('show', base + ':' + name)) == OLD[name], 'Baseline mismatch: ' + name)
+        check(pins['spec'](git('show', ref + ':' + name)) == NEW[name], 'Target mismatch: ' + name)
 
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--digest']:
         print(pins['digest'](packet(Path.cwd())))
-    elif sys.argv[1:] == ['--check-scope']:
-        check_scope()
+    elif sys.argv[1:] in (['--check-scope'], ['--check-scope', '--staged']):
+        check_scope('--staged' in sys.argv)
     else:
         check(len(sys.argv) == 1, 'Unexpected arguments')
         main()

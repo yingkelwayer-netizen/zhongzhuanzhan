@@ -1,4 +1,4 @@
-"""One reviewed batch. The forced SSH command is only a relay, never a writer."""
+"""One externally pinned manifest per window. The forced SSH command is only a relay, never a writer."""
 import hashlib
 import os
 from contextlib import contextmanager
@@ -11,37 +11,25 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path('/www/wwwroot/zhongzhuanzhan')
-STATE = Path('/www/zonghuin-white-dc76a280')
-BASE = 'a91f413842c156235e6c24c72d5377b524fbbb24'
-BATCH = 'dc76a2806c9fa3a40f0433096b10417c569575ad4d41bda00db84741cb8ec87d'
-MANIFEST = b"""M about.html 14265 9333d8e33b1a102c1a61769fd9695caaaa554002f240162d0c16c5eae1de1f75
-A assets/beijing-skyline.webp 151108 12ac70e77c8aff39fe500dc2dbf2c2126f91ccc81f5dc17355530b8d5b0b3492
-A assets/beijing-turret.webp 259104 0dfbaba9d91155fcfee48659015dbb23b2343afd17fe64d0b4f2ea1d3ee0ac42
-M contact.html 14160 fa88a5e12e8ac941ed04c5c2156c91831252490c914cf264dc02c74d1d4899fa
-M index.html 21857 96f44494c04f4b88c61291e38d5ede27c2f9083f5cbcf458aa2cf28df6c4076e
-M insights.html 16527 4db16c556d80fe8270de173be9832bee41865cda79edcbdecb4f1cce8320e326
-M insights/add-shareholder-as-enforcement-debtor.html 23853 a10010c9b248fadf23ae5f9934670a337fef5e6c0abfbf77477b61ba5556d366
-M insights/company-debt-shareholder-liability.html 25428 4c4599985c93c77cdd94d9e00a3263e060e7fc2b3f050fe4eae81fc3143a2ac2
-M insights/evidence-for-adding-shareholder.html 24421 a3a4a00eb71af3827fa29dceb9763cbcb96f17a15ed6159a6c4882c23551960e
-M insights/resume-enforcement-after-termination.html 24739 2fe095f7889d0ce393961b590096e1917bc1e388d39e372fc823082ac1b9d613
-M insights/shareholder-capital-contribution-acceleration.html 24899 51a7b4f9bdf53b1adc14956b69797a3e1c18088fc94fa3f45dde12981de7e787
-M privacy.html 14933 f9d57f0ce54459bf8db52d1f6de8a9611e346afb6797c5f0a191ef956ee911a9
-M services.html 15753 fbc4810b8095a8ea1fc61563789a677cdfd3c5747fda316394dae20e43f4d9b6
-M style.css 32306 4383183b15cdf651cdb41e19174369b58197329a66ffe1ddb4b2911bce4fb888
-"""
-BEFORE = """about.html 14235 81a17715586f42d8c4ba64ff8217002d91e6ea5753fac582128f93248d3f3487
-contact.html 13858 9cae78f273665402ed20b428450c72db227a90a68044d6c071f208b947680a4c
-index.html 21857 43690d1f198a09cb6866951741fcdc218f2fa9d79502828915af7aa8815a102a
-insights.html 16154 bc2972bfb2152d9d1a66fb79cb4ed3a2360c6712444be8a803aaf9cbc60a0f74
-insights/add-shareholder-as-enforcement-debtor.html 20951 b5e46cd9405fe88d8a9b486848424e4bbcd8cc050fa7b2cc97c82c60ff443f9c
-insights/company-debt-shareholder-liability.html 22502 585b635b7316f7fa38bbcf6ec4c3f42bd560f1415ba7cca210edbeec5753ad26
-insights/evidence-for-adding-shareholder.html 21422 e478dadafbec6f05c2dc6c721c374c5b8b5fef0921d66761510c82584e4a41b0
-insights/resume-enforcement-after-termination.html 21734 530ce67f5bde106dbac80abd6c0182564fe05105914144835689d1ec9c90d743
-insights/shareholder-capital-contribution-acceleration.html 21976 74e7feb23339df5ac0b6bb11fab60b80e9b2e8b1e3eec9113285bb53eee6caab
-privacy.html 12187 d420963150cff1e0aee9ab52be7de50854393d240228512754ca9637c8a18f30
-services.html 15448 3152438a0ab8096c9af98a526a5cdf48ab6b1ababc78c705102972fea369710a
-style.css 28496 12a7abb321c8a36bf9ff79123d4840335a9182aac669b767468e942b274250e8
-"""
+STATE = Path('/www/zonghuin-static')
+PLAN = Path(__file__).resolve().with_name('release.txt')
+# Existing static resources only. New paths require a separate review.
+ALLOWED = frozenset("""
+about.html
+assets/beijing-skyline.webp
+assets/beijing-turret.webp
+contact.html
+index.html
+insights.html
+insights/add-shareholder-as-enforcement-debtor.html
+insights/company-debt-shareholder-liability.html
+insights/evidence-for-adding-shareholder.html
+insights/resume-enforcement-after-termination.html
+insights/shareholder-capital-contribution-acceleration.html
+privacy.html
+services.html
+style.css
+""".split())
 
 
 def require(ok, reason):
@@ -53,18 +41,44 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-require(digest(MANIFEST) == BATCH, 'Manifest drift')
-NEW = {f: (int(size), sha) for _, f, size, sha in
-       (line.split() for line in MANIFEST.decode('ascii').splitlines())}
-OLD = {f: (int(size), sha) for f, size, sha in
-       (line.split() for line in BEFORE.splitlines())}
+def parse_plan(raw):
+    import re
+    require(0 < len(raw) <= 8192 and raw.endswith(b'\n'), 'Invalid plan length')
+    base, *rows = raw[:-1].decode('ascii').split('\n')
+    require(re.fullmatch('[0-9a-f]{40}', base) and rows, 'Invalid baseline')
+    old, new = {}, {}
+    previous = ''
+    for row in rows:
+        parts = row.split(' ')
+        require(len(parts) == 5, 'Invalid row')
+        f, before, old_sha, after, new_sha = parts
+        require(f in ALLOWED and f > previous, 'Unexpected or duplicate path')
+        require(all(re.fullmatch('[1-9][0-9]{0,6}', n) and int(n) <= 1048576
+                    for n in (before, after)), 'Invalid size')
+        require(old_sha != new_sha and all(re.fullmatch('[0-9a-f]{64}', sha)
+                                          for sha in (old_sha, new_sha)), 'Invalid hash')
+        old[f], new[f] = (int(before), old_sha), (int(after), new_sha)
+        previous = f
+    require(sum(n for n, _ in new.values()) <= 4194304, 'Batch too large')
+    return base, old, new
+
+
+def load_plan(path):
+    if path.parent == Path('/var/lib/zhpublish'):
+        for p in (path.parent, path):
+            info = p.lstat()
+            require(p.resolve(strict=True) == p and info.st_uid == 0
+                    and not info.st_mode & 0o022, 'Untrusted plan')
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'Invalid plan file')
+    return path.read_bytes()
+
+
+MANIFEST = load_plan(PLAN)
+BASE, OLD, NEW = parse_plan(MANIFEST)
+BATCH = digest(MANIFEST)
 NAMES = sorted(NEW)
-require(len(NEW) == 14 and len(OLD) == 12 and all(
-    (op == 'M') == (f in OLD) for op, f, *_ in
-    (line.split() for line in MANIFEST.decode('ascii').splitlines())), 'Invalid baseline')
-# Install both images first, homepage last. Incoming bytes are in manifest order.
-ORDER = sorted(NAMES, key=lambda f: (f in OLD, f == 'index.html', f != 'style.css'))
-HEADER = ('WHITE1 ' + BATCH + '\n').encode('ascii')
+ORDER = sorted(NAMES, key=lambda f: (f == 'index.html', f != 'style.css'))
+HEADER = ('STATIC2 ' + BATCH + '\n').encode('ascii')
 SIZE = sum(size for size, sha in NEW.values())
 MODES = ('preflight', 'publish')
 
@@ -75,12 +89,6 @@ def spec(data):
 
 def read_file(path, expected):
     """Never follow a leaf symlink, open a device, or read unbounded data."""
-    if expected is None:
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            return None
-        raise RuntimeError('Expected absent: ' + path.name)
     info = path.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
             and info.st_size == expected[0], 'Unsafe file or size: ' + path.name)
@@ -116,7 +124,7 @@ def locations(root, state):
     from contextlib import ExitStack
     with ExitStack() as stack:
         dirs = {}
-        for directory in (root, root / 'assets', root / 'insights'):
+        for directory in [root] + sorted({(root / f).parent for f in NAMES} - {root}):
             require(directory.resolve(strict=True) == directory and directory.is_dir()
                     and directory.stat().st_dev == state.stat().st_dev
                     and os.access(str(directory), os.W_OK | os.X_OK), 'Unsafe target directory')
@@ -134,7 +142,7 @@ def locations(root, state):
 
 def check_files(paths, expected):
     for f in NAMES:
-        read_file(paths[f], expected.get(f))
+        read_file(paths[f], expected[f])
 
 
 def parse_packet(stream):
@@ -151,14 +159,13 @@ def prepare(paths, job, data):
     for f in NAMES:
         slot = job / paths[f].name
         slot.mkdir()
-        if f in OLD:
-            old = read_file(paths[f], OLD[f])
-            stage(slot / 'backup', old)
-            stage(slot / 'restore', old)
-            info = paths[f].lstat()
-            if os.name == 'posix' and os.geteuid() == 0:
-                os.chown(str(slot / 'restore'), info.st_uid, info.st_gid)
-            (slot / 'restore').chmod(info.st_mode & 0o777)
+        old = read_file(paths[f], OLD[f])
+        stage(slot / 'backup', old)
+        stage(slot / 'restore', old)
+        info = paths[f].lstat()
+        if os.name == 'posix' and os.geteuid() == 0:
+            os.chown(str(slot / 'restore'), info.st_uid, info.st_gid)
+        (slot / 'restore').chmod(info.st_mode & 0o777)
         stage(slot / 'next', data[f])
         (slot / 'next').chmod(0o644)
         sync_dir(slot)
@@ -171,14 +178,9 @@ def activate(paths, job):
     for f in ORDER:
         target = paths[f]
         candidate = job / target.name / 'next'
-        read_file(target, OLD.get(f))
+        read_file(target, OLD[f])
         read_file(candidate, NEW[f])
-        if f in OLD:
-            os.replace(candidate, target)
-        else:
-            # Exclusive creation: do not overwrite a new file that appeared mid-run.
-            os.link(str(candidate), str(target))
-            candidate.unlink()
+        os.replace(candidate, target)
         sync_dir(target.parent)
         read_file(target, NEW[f])
 
@@ -190,23 +192,17 @@ def recover(paths, job):
         target = paths[f]
         slot = job / target.name
         try:
-            if f not in OLD and (slot / 'next').exists() and target.exists():
-                if not target.is_symlink() and os.path.samefile(str(slot / 'next'), str(target)):
-                    (slot / 'next').unlink()
             try:
-                read_file(target, OLD.get(f))
+                read_file(target, OLD[f])
                 continue
             except (OSError, RuntimeError):
                 pass
             read_file(target, NEW[f])
             require(not (slot / 'next').exists(), 'Unowned change')
-            if f in OLD:
-                read_file(slot / 'restore', OLD[f])
-                os.replace(slot / 'restore', target)
-            else:
-                os.replace(target, slot / 'withdrawn')
+            read_file(slot / 'restore', OLD[f])
+            os.replace(slot / 'restore', target)
             sync_dir(target.parent)
-            read_file(target, OLD.get(f))
+            read_file(target, OLD[f])
         except (OSError, RuntimeError):
             errors.append(f)
     require(not errors, 'Manual review needed; backups kept: ' + ', '.join(errors))
@@ -231,7 +227,7 @@ def receive(root, state, mode, stream, reply):
                 os.fsync(probe.fileno())
             reply('READY ' + BATCH)
             return
-        job = Path(tempfile.mkdtemp(prefix='white-', dir=str(state)))
+        job = Path(tempfile.mkdtemp(prefix='static-', dir=str(state)))
         prepare(paths, job, data)
         check_files(paths, OLD)
         confirmed = False
@@ -253,7 +249,7 @@ def receive(root, state, mode, stream, reply):
         reply('CONFIRMED ' + BATCH)
 
 
-SOCKET = '/var/lib/zhpublish/white-dc76a280.sock'
+SOCKET = '/var/lib/zhpublish/static.sock'
 
 
 def peer_uid(conn):
@@ -336,7 +332,7 @@ def main():
 
     for sig in (signal.SIGALRM, signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, interrupt)
-    if sys.argv[1:] == ['--window'] and 'SSH_ORIGINAL_COMMAND' not in os.environ:
+    if sys.argv[1:] == ['--window', BATCH] and 'SSH_ORIGINAL_COMMAND' not in os.environ:
         window(uid)
     else:
         require(len(sys.argv) == 1 and os.geteuid() == uid != 0, 'Dedicated account required')

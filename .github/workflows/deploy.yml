@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'verify: tests only; preflight: no activation; publish: approved 14-file white-CN batch only'
+        description: 'verify: tests only; preflight: no activation; publish: verified static changes only'
         type: choice
         required: true
         default: verify
@@ -42,6 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           git diff --exit-code HEAD -- '*.html' robots.txt sitemap.xml style.css assets
+          python3 -I -B ops/publish.py --check-scope
           digest=$(python3 -I -B ops/publish.py --digest)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
@@ -68,7 +69,6 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = "a91f413842c156235e6c24c72d5377b524fbbb24"
           test "$(python3 -I -B ops/publish.py --digest)" = "$DIGEST"
           python3 -I -B ops/publish.py --check-scope
       - name: Restricted publisher with verified host and rollback
